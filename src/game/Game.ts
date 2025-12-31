@@ -77,6 +77,35 @@ export class Game {
     }
   }
 
+  // Replace removePlayer with markAsDisconnected
+  markPlayerAsDisconnected(playerId: string): void {
+    const player = this.state.players.find((p) => p.id === playerId);
+    if (player) {
+      player.isConnected = false;
+      console.log(`Player ${player.name} (${playerId}) marked as disconnected`);
+    }
+
+    // If it was their turn, skip to next connected player
+    if (this.state.currentPlayerId === playerId) {
+      this.nextTurn(); // This will skip disconnected players
+    }
+  }
+
+  // Add new method: reconnectPlayer
+  reconnectPlayer(oldPlayerId: string, newSocketId: string): Player | null {
+    const player = this.state.players.find((p) => p.id === oldPlayerId);
+    if (!player) return null;
+
+    // Transfer identity to new socket
+    player.id = newSocketId;
+    player.isConnected = true;
+    console.log(
+      `Player ${player.name} reconnected with new socket ${newSocketId}`
+    );
+
+    return player;
+  }
+
   private startGame(): void {
     this.state.gameStatus = "playing";
     this.state.turnStartTime = Date.now();
@@ -107,7 +136,20 @@ export class Game {
       tileBag: [],
     };
   }
-
+  // getState(viewerId?: string): GameState {
+  //   return {
+  //     ...this.state,
+  //     board: this.board.getBoardState(),
+  //     players: this.state.players.map((p) => ({
+  //       id: p.id,
+  //       name: p.name,
+  //       score: p.score,
+  //       tiles: p.id === viewerId ? p.tiles : p.tiles.map(() => null),
+  //       isConnected: p.isConnected,
+  //     })),
+  //     tileBag: [],
+  //   };
+  // }
   playWord(
     playerId: string,
     payload: PlayWordPayload
@@ -232,35 +274,60 @@ export class Game {
     player: Player,
     payload: PlayWordPayload
   ): WordValidationResult {
-    const word = payload.word.toUpperCase();
+    const { row, col, direction, word } = payload;
     const tilesUsed: Tile[] = [];
     const playerTiles = [...player.tiles];
 
-    for (const letter of word) {
+    console.log(`Validating word: ${word}, direction: ${direction}`);
+    console.log(
+      `Player has tiles:`,
+      playerTiles.map((t) => t.letter)
+    );
+
+    // Check each letter in the word
+    for (let i = 0; i < word.length; i++) {
+      const currentRow = direction === "horizontal" ? row : row + i;
+      const currentCol = direction === "horizontal" ? col + i : col;
+      const letter = word[i].toUpperCase();
+
+      // If cell already has a tile, skip (it's an intersecting letter)
+      if (!this.board.isCellEmpty(currentRow, currentCol)) {
+        console.log(
+          `Cell (${currentRow},${currentCol}) already has letter - skipping`
+        );
+        continue;
+      }
+
+      // Need to find this letter in player's tiles
       let tileFound = false;
 
-      for (let i = 0; i < playerTiles.length; i++) {
-        if (playerTiles[i].letter === letter) {
-          tilesUsed.push(playerTiles[i]);
-          playerTiles.splice(i, 1);
+      // First try exact match
+      for (let j = 0; j < playerTiles.length; j++) {
+        if (playerTiles[j].letter === letter) {
+          tilesUsed.push(playerTiles[j]);
+          playerTiles.splice(j, 1);
           tileFound = true;
+          console.log(`Found exact match for ${letter}`);
           break;
         }
       }
 
+      // Try blank tile if no exact match
       if (!tileFound) {
-        for (let i = 0; i < playerTiles.length; i++) {
-          if (playerTiles[i].letter === " ") {
-            const blankTile = { ...playerTiles[i], letter };
+        for (let j = 0; j < playerTiles.length; j++) {
+          if (playerTiles[j].letter === " ") {
+            const blankTile = { ...playerTiles[j], letter };
             tilesUsed.push(blankTile);
-            playerTiles.splice(i, 1);
+            playerTiles.splice(j, 1);
             tileFound = true;
+            console.log(`Used blank tile for ${letter}`);
             break;
           }
         }
       }
 
       if (!tileFound) {
+        console.log(`Failed to find tile for ${letter}`);
         return {
           valid: false,
           message: `Cannot form word: missing letter ${letter}`,
@@ -269,6 +336,10 @@ export class Game {
       }
     }
 
+    console.log(
+      `Validation successful. Tiles used:`,
+      tilesUsed.map((t) => t.letter)
+    );
     return { valid: true, message: "Word can be formed", tilesUsed };
   }
 
@@ -556,28 +627,242 @@ export class Game {
     let mainWordScore = 0;
     let wordMultiplier = 1;
 
-    // Track new tile positions
-    const newTilePositions = new Map<
-      string,
-      { row: number; col: number; tile: Tile }
-    >();
+    console.log(`Calculating main word score for "${word}"`);
+    console.log(
+      `Tiles used (newly placed):`,
+      tilesUsed.map((t) => t.letter)
+    );
+
+    // Map each position in the word to either:
+    // 1. Existing tile on board
+    // 2. New tile from tilesUsed (if cell is empty)
+    // 3. Nothing (shouldn't happen)
+
+    // First, create a map of new tile positions
+    const newTilePositions = new Map<string, Tile>();
+
+    // We need to match tilesUsed to their correct positions
+    // Since tilesUsed only contains tiles for EMPTY cells
+    let tileIndex = 0;
     for (let i = 0; i < word.length; i++) {
       const currentRow = direction === "horizontal" ? row : row + i;
       const currentCol = direction === "horizontal" ? col + i : col;
 
       if (this.board.isCellEmpty(currentRow, currentCol)) {
-        const tile = tilesUsed[i];
-        newTilePositions.set(`${currentRow},${currentCol}`, {
-          row: currentRow,
-          col: currentCol,
-          tile,
-        });
+        // This position needs a new tile
+        if (tileIndex < tilesUsed.length) {
+          newTilePositions.set(
+            `${currentRow},${currentCol}`,
+            tilesUsed[tileIndex]
+          );
+          tileIndex++;
+        }
       }
     }
 
-    // Find start of word
-    let currentRow = direction === "horizontal" ? row : row;
-    let currentCol = direction === "horizontal" ? col : col;
+    // Find start of word (including existing tiles)
+    let startRow = row;
+    let startCol = col;
+
+    if (direction === "horizontal") {
+      while (startCol > 0 && !this.board.isCellEmpty(startRow, startCol - 1)) {
+        startCol--;
+      }
+    } else {
+      while (startRow > 0 && !this.board.isCellEmpty(startRow - 1, startCol)) {
+        startRow--;
+      }
+    }
+
+    // Calculate score from start to end
+    let currentRow = startRow;
+    let currentCol = startCol;
+
+    while (true) {
+      if (!this.board.isValidPosition(currentRow, currentCol)) {
+        break;
+      }
+
+      const cell = this.board.getCell(currentRow, currentCol);
+      const cellHasTile = !this.board.isCellEmpty(currentRow, currentCol);
+
+      // Check if we're beyond the word AND there are no more tiles in this direction
+      // This is tricky because words can extend beyond the placed tiles
+      if (
+        !cellHasTile &&
+        ((direction === "horizontal" && currentCol >= col + word.length) ||
+          (direction === "vertical" && currentRow >= row + word.length))
+      ) {
+        // Check if there are any more tiles in this direction
+        let hasMoreTiles = false;
+        if (direction === "horizontal") {
+          for (let c = currentCol; c < this.board.size; c++) {
+            if (!this.board.isCellEmpty(currentRow, c)) {
+              hasMoreTiles = true;
+              break;
+            }
+          }
+        } else {
+          for (let r = currentRow; r < this.board.size; r++) {
+            if (!this.board.isCellEmpty(r, currentCol)) {
+              hasMoreTiles = true;
+              break;
+            }
+          }
+        }
+        if (!hasMoreTiles) break;
+      }
+
+      let letterScore = 0;
+      let letter = "";
+      const posKey = `${currentRow},${currentCol}`;
+      const isNewTile = newTilePositions.has(posKey);
+
+      if (isNewTile) {
+        // New tile being placed
+        const tile = newTilePositions.get(posKey)!;
+        letterScore = tile.value;
+        letter = tile.letter === " " ? "?" : tile.letter;
+
+        // Apply premium squares for new tiles
+        if (!cell.isPremiumUsed && cell.multiplier !== "NONE") {
+          switch (cell.multiplier) {
+            case "DL":
+              letterScore *= 2;
+              cell.isPremiumUsed = true;
+              break;
+            case "TL":
+              letterScore *= 3;
+              cell.isPremiumUsed = true;
+              break;
+            case "DW":
+              wordMultiplier *= 2;
+              cell.isPremiumUsed = true;
+              break;
+            case "TW":
+              wordMultiplier *= 3;
+              cell.isPremiumUsed = true;
+              break;
+          }
+        }
+      } else if (cellHasTile) {
+        // Existing tile on board
+        letterScore = cell.tile?.value || 0;
+        letter = cell.letter || "";
+      } else {
+        // Empty cell beyond our word - stop
+        break;
+      }
+
+      if (letter) {
+        mainWord += letter;
+        mainWordScore += letterScore;
+      }
+
+      // Move to next position
+      if (direction === "horizontal") {
+        currentCol++;
+      } else {
+        currentRow++;
+      }
+    }
+
+    // Apply word multiplier
+    mainWordScore *= wordMultiplier;
+
+    console.log(
+      `Main word: "${mainWord}", Score: ${mainWordScore}, Multiplier: ${wordMultiplier}x`
+    );
+
+    return { word: mainWord, score: mainWordScore };
+  }
+
+  private calculatePerpendicularWordsScore(
+    payload: PlayWordPayload,
+    tilesUsed: Tile[]
+  ): Array<{ word: string; score: number }> {
+    const { row, col, direction, word } = payload;
+    const perpendicularWords: Array<{ word: string; score: number }> = [];
+
+    console.log(`Calculating perpendicular words for "${word}"`);
+
+    // Create map of new tile positions (same as in calculateMainWordScore)
+    const newTilePositions = new Map<string, Tile>();
+    let tileIndex = 0;
+    for (let i = 0; i < word.length; i++) {
+      const currentRow = direction === "horizontal" ? row : row + i;
+      const currentCol = direction === "horizontal" ? col + i : col;
+
+      if (this.board.isCellEmpty(currentRow, currentCol)) {
+        if (tileIndex < tilesUsed.length) {
+          newTilePositions.set(
+            `${currentRow},${currentCol}`,
+            tilesUsed[tileIndex]
+          );
+          tileIndex++;
+        }
+      }
+    }
+
+    // Check each position for perpendicular words
+    for (let i = 0; i < word.length; i++) {
+      const currentRow = direction === "horizontal" ? row : row + i;
+      const currentCol = direction === "horizontal" ? col + i : col;
+
+      // Only check positions where we place new tiles
+      const posKey = `${currentRow},${currentCol}`;
+      if (!newTilePositions.has(posKey)) {
+        continue;
+      }
+
+      // Check in opposite direction of main word
+      if (direction === "horizontal") {
+        // Check vertical word
+        const verticalResult = this.calculatePerpendicularWord(
+          currentRow,
+          currentCol,
+          "vertical",
+          newTilePositions
+        );
+        if (verticalResult.word.length > 1) {
+          console.log(
+            `Vertical word: "${verticalResult.word}", Score: ${verticalResult.score}`
+          );
+          perpendicularWords.push(verticalResult);
+        }
+      } else {
+        // Check horizontal word
+        const horizontalResult = this.calculatePerpendicularWord(
+          currentRow,
+          currentCol,
+          "horizontal",
+          newTilePositions
+        );
+        if (horizontalResult.word.length > 1) {
+          console.log(
+            `Horizontal word: "${horizontalResult.word}", Score: ${horizontalResult.score}`
+          );
+          perpendicularWords.push(horizontalResult);
+        }
+      }
+    }
+
+    return perpendicularWords;
+  }
+
+  private calculatePerpendicularWord(
+    row: number,
+    col: number,
+    direction: "horizontal" | "vertical",
+    newTilePositions: Map<string, Tile>
+  ): { word: string; score: number } {
+    let word = "";
+    let score = 0;
+    let wordMultiplier = 1;
+
+    // Find start of perpendicular word
+    let currentRow = row;
+    let currentCol = col;
 
     if (direction === "horizontal") {
       while (
@@ -599,24 +884,29 @@ export class Game {
     const startCol = currentCol;
 
     // Calculate score
-    let wordIndex = 0;
     while (true) {
       if (!this.board.isValidPosition(currentRow, currentCol)) {
         break;
       }
 
       const cell = this.board.getCell(currentRow, currentCol);
-      if (cell.letter === null && wordIndex >= word.length) {
+      const cellHasTile = !this.board.isCellEmpty(currentRow, currentCol);
+
+      // Stop if no tile and we're past the intersecting point
+      if (!cellHasTile && !(currentRow === row && currentCol === col)) {
         break;
       }
 
       let letterScore = 0;
+      let letter = "";
       const posKey = `${currentRow},${currentCol}`;
+      const isNewTile = newTilePositions.has(posKey);
 
-      if (newTilePositions.has(posKey)) {
-        // New tile
-        const { tile } = newTilePositions.get(posKey)!;
+      if (isNewTile && currentRow === row && currentCol === col) {
+        // This is the new tile at the intersection
+        const tile = newTilePositions.get(posKey)!;
         letterScore = tile.value;
+        letter = tile.letter === " " ? "?" : tile.letter;
 
         // Apply premium squares
         if (!cell.isPremiumUsed && cell.multiplier !== "NONE") {
@@ -639,18 +929,18 @@ export class Game {
               break;
           }
         }
-
-        mainWord += tile.letter === " " ? "?" : tile.letter;
-      } else if (!this.board.isCellEmpty(currentRow, currentCol)) {
+      } else if (cellHasTile) {
         // Existing tile
         letterScore = cell.tile?.value || 0;
-        mainWord += cell.letter || "";
+        letter = cell.letter || "";
       } else {
-        // Should not happen
         break;
       }
 
-      mainWordScore += letterScore;
+      if (letter) {
+        word += letter;
+        score += letterScore;
+      }
 
       // Move to next position
       if (direction === "horizontal") {
@@ -658,76 +948,17 @@ export class Game {
       } else {
         currentRow++;
       }
-      wordIndex++;
+    }
+
+    // Only count if word has 2+ letters
+    if (word.length < 2) {
+      return { word: "", score: 0 };
     }
 
     // Apply word multiplier
-    mainWordScore *= wordMultiplier;
+    score *= wordMultiplier;
 
-    return { word: mainWord, score: mainWordScore };
-  }
-
-  private calculatePerpendicularWordsScore(
-    payload: PlayWordPayload,
-    tilesUsed: Tile[]
-  ): Array<{ word: string; score: number }> {
-    const { row, col, direction, word } = payload;
-    const perpendicularWords: Array<{ word: string; score: number }> = [];
-
-    // Track new tile positions
-    const newTilePositions = new Map<
-      string,
-      { row: number; col: number; tile: Tile }
-    >();
-    for (let i = 0; i < word.length; i++) {
-      const currentRow = direction === "horizontal" ? row : row + i;
-      const currentCol = direction === "horizontal" ? col + i : col;
-
-      if (this.board.isCellEmpty(currentRow, currentCol)) {
-        const tile = tilesUsed[i];
-        newTilePositions.set(`${currentRow},${currentCol}`, {
-          row: currentRow,
-          col: currentCol,
-          tile,
-        });
-      }
-    }
-
-    // Check each new tile for perpendicular words
-    for (let i = 0; i < word.length; i++) {
-      const currentRow = direction === "horizontal" ? row : row + i;
-      const currentCol = direction === "horizontal" ? col + i : col;
-
-      if (!this.board.isCellEmpty(currentRow, currentCol)) {
-        continue;
-      }
-
-      if (direction === "horizontal") {
-        // Check vertical word
-        const verticalResult = this.calculateWordInDirection(
-          currentRow,
-          currentCol,
-          "vertical",
-          newTilePositions
-        );
-        if (verticalResult.word.length > 1) {
-          perpendicularWords.push(verticalResult);
-        }
-      } else {
-        // Check horizontal word
-        const horizontalResult = this.calculateWordInDirection(
-          currentRow,
-          currentCol,
-          "horizontal",
-          newTilePositions
-        );
-        if (horizontalResult.word.length > 1) {
-          perpendicularWords.push(horizontalResult);
-        }
-      }
-    }
-
-    return perpendicularWords;
+    return { word, score };
   }
 
   private calculateWordInDirection(
@@ -845,19 +1076,33 @@ export class Game {
   private nextTurn(): void {
     if (this.state.players.length === 0) return;
 
-    const currentIndex = this.state.players.findIndex(
-      (p) => p.id === this.state.currentPlayerId
-    );
-
-    if (currentIndex === -1) {
-      this.state.currentPlayerId = this.state.players[0].id;
-    } else {
-      const nextIndex = (currentIndex + 1) % this.state.players.length;
-      this.state.currentPlayerId = this.state.players[nextIndex].id;
+    let nextIndex = 0;
+    if (this.state.currentPlayerId) {
+      const currentIndex = this.state.players.findIndex(
+        (p) => p.id === this.state.currentPlayerId
+      );
+      nextIndex =
+        currentIndex === -1
+          ? 0
+          : (currentIndex + 1) % this.state.players.length;
     }
 
+    // Find next CONNECTED player
+    let attempts = 0;
+    while (attempts < this.state.players.length) {
+      const candidate = this.state.players[nextIndex];
+      if (candidate.isConnected) {
+        this.state.currentPlayerId = candidate.id;
+        this.state.turnStartTime = Date.now();
+        this.startTurnTimer();
+        return;
+      }
+      nextIndex = (nextIndex + 1) % this.state.players.length;
+      attempts++;
+    }
+
+    // If no connected players, just update time
     this.state.turnStartTime = Date.now();
-    this.startTurnTimer();
   }
 
   exchangeTiles(

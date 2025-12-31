@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Scrabble Game - OhFour</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <div class="setup-form">
+        <div class="logo">
+          <div class="logo-icon">S</div>
+          <h1>OhFour</h1>
+        </div>
+        <p class="subtitle">Real-time multiplayer scrabble game</p>
+
+        <div class="instructions">
+          <h3>How to Play</h3>
+          <p>
+            1. Enter your name<br />2. Create a new game or join with an ID<br />3.
+            Share the game ID with friends
+          </p>
+        </div>
+
+        <div class="input-group">
+          <label for="playerName">Your Name</label>
+          <input
+            type="text"
+            id="playerName"
+            placeholder="Enter your name"
+            maxlength="20"
+          />
+        </div>
+
+        <div class="button-group">
+          <button onclick="createGame()" class="btn-primary">
+            Create New Game
+          </button>
+          <button onclick="showJoinForm()" class="btn-secondary">
+            Join Existing Game
+          </button>
+        </div>
+
+        <div id="joinForm" style="display: none">
+          <div class="input-group">
+            <label for="gameId">Game ID</label>
+            <input type="text" id="gameId" placeholder="Enter game ID" />
+          </div>
+          <button onclick="joinGame()" class="btn-success">Join Game</button>
+        </div>
+
+        <div class="footer">Your name will be saved for future visits</div>
+      </div>
+    </div>
+
+    <script>
+      // Load saved username from localStorage
+      window.addEventListener("DOMContentLoaded", () => {
+        const savedName = localStorage.getItem("scrabblePlayerName");
+        if (savedName) {
+          document.getElementById("playerName").value = savedName;
+        }
+      });
+
+      function savePlayerName() {
+        const playerName = document.getElementById("playerName").value.trim();
+        if (playerName) {
+          localStorage.setItem("scrabblePlayerName", playerName);
+        }
+      }
+
+      function createGame() {
+        const playerName = document.getElementById("playerName").value.trim();
+        if (!playerName) {
+          alert("Please enter your name");
+          return;
+        }
+
+        savePlayerName();
+
+        // Generate a random game ID
+        const gameId = Math.random()
+          .toString(36)
+          .substring(2, 10)
+          .toUpperCase();
+
+        // Redirect to game page
+        window.location.href = `/game/${gameId}?playerName=${encodeURIComponent(
+          playerName
+        )}&isHost=true`;
+      }
+
+      function showJoinForm() {
+        const playerName = document.getElementById("playerName").value.trim();
+        if (!playerName) {
+          alert("Please enter your name first");
+          return;
+        }
+
+        savePlayerName();
+        document.getElementById("joinForm").style.display = "block";
+      }
+
+      function joinGame() {
+        const playerName = document.getElementById("playerName").value.trim();
+        const gameId = document.getElementById("gameId").value.trim();
+
+        if (!playerName) {
+          alert("Please enter your name");
+          return;
+        }
+
+        if (!gameId) {
+          alert("Please enter a game ID");
+          return;
+        }
+
+        savePlayerName();
+
+        // Redirect to game page
+        window.location.href = `/game/${gameId}?playerName=${encodeURIComponent(
+          playerName
+        )}`;
+      }
+    </script>
+  </body>
+</html>

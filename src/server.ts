@@ -4,7 +4,7 @@ import http from "http";
 import { Server, Socket } from "socket.io";
 import cors from "cors";
 import { Game } from "./game/Game";
-import { PlayWordPayload } from "./game/types";
+import { Player, PlayWordPayload } from "./game/types";
 import uuid from "uuid";
 
 const app = express();
@@ -21,6 +21,7 @@ app.use(express.json());
 app.use(express.static("public"));
 
 const games = new Map<string, Game>();
+const socketToPlayerName = new Map<string, string>();
 
 io.on("connection", (socket: Socket) => {
   console.log("New client connected:", socket.id);
@@ -46,6 +47,7 @@ io.on("connection", (socket: Socket) => {
       }
 
       io.to(gameId).emit("gameState", game.getState());
+      // socket.emit("gameState", game.getState(socket.id));
     } catch (error) {
       console.error("Error creating game:", error);
       if (callback) {
@@ -60,43 +62,59 @@ io.on("connection", (socket: Socket) => {
       { gameId, playerName }: { gameId: string; playerName: string },
       callback: Function
     ) => {
-      try {
-        const game = games.get(gameId);
-        if (!game) {
-          if (callback) callback({ success: false, message: "Game not found" });
-          return;
+      const game = games.get(gameId);
+      if (!game) {
+        return callback({ success: false, message: "Game not found" });
+      }
+
+      if (game.getState().players.length >= 4) {
+        return callback({ success: false, message: "Game is full" });
+      }
+
+      // Check if player with same name already exists (disconnected)
+      const existingDisconnected = game
+        .getState()
+        .players.find((p) => p.name === playerName && !p.isConnected);
+
+      let player: Player;
+
+      if (existingDisconnected) {
+        // Reconnect!
+        player = game.reconnectPlayer(existingDisconnected.id, socket.id)!;
+        if (!player) {
+          return callback({ success: false, message: "Reconnect failed" });
         }
+        console.log(`${playerName} reconnected!`);
+      } else {
+        // New player
+        player = game.addPlayer(socket.id, playerName);
+      }
 
-        if (game.getState().players.length >= 4) {
-          if (callback) callback({ success: false, message: "Game is full" });
-          return;
-        }
+      socketToPlayerName.set(socket.id, playerName);
+      socket.join(gameId);
 
-        const player = game.addPlayer(socket.id, playerName);
-        socket.join(gameId);
+      callback({
+        success: true,
+        gameId,
+        player: { id: player.id, name: player.name },
+        reconnected: !!existingDisconnected,
+      });
 
-        if (callback) {
-          callback({
-            success: true,
-            gameId,
-            player: {
-              id: player.id,
-              name: player.name,
-            },
-          });
-        }
+      // Broadcast full state to all (with hidden tiles)
+      io.to(gameId).emit("gameState", game.getState());
 
-        io.to(gameId).emit("gameState", game.getState());
+      if (existingDisconnected) {
+        io.to(gameId).emit("playerJoined", {
+          playerName,
+          totalPlayers: game.getState().players.length,
+          reconnected: true,
+        });
+      } else {
         io.to(gameId).emit("playerJoined", {
           playerId: socket.id,
           playerName,
           totalPlayers: game.getState().players.length,
         });
-      } catch (error) {
-        console.error("Error joining game:", error);
-        if (callback) {
-          callback({ success: false, message: "Failed to join game" });
-        }
       }
     }
   );
@@ -226,11 +244,21 @@ io.on("connection", (socket: Socket) => {
 
   socket.on("disconnect", () => {
     console.log("Client disconnected:", socket.id);
+    const playerName = socketToPlayerName.get(socket.id);
 
     games.forEach((game, gameId) => {
-      game.removePlayer(socket.id);
-      io.to(gameId).emit("gameState", game.getState());
-      io.to(gameId).emit("playerLeft", { playerId: socket.id });
+      const player = game.getPlayer(socket.id);
+      if (player) {
+        game.markPlayerAsDisconnected(socket.id);
+        socketToPlayerName.delete(socket.id);
+
+        io.to(gameId).emit("gameState", game.getState());
+        io.to(gameId).emit("playerLeft", {
+          playerId: socket.id,
+          playerName,
+          temporary: true, // Indicates they might come back
+        });
+      }
     });
   });
 });

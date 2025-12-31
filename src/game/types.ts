@@ -9,14 +9,22 @@ export interface Player {
   id: string;
   name: string;
   score: number;
-  tiles: Tile[];
+  tiles: (Tile | any)[];
   isConnected: boolean;
 }
+
+export type PublicPlayer = {
+  id: string;
+  name: string;
+  score: number;
+  tiles: (Tile | null)[];
+  isConnected: boolean;
+};
 
 export interface BoardCell {
   letter: string | null;
   tile: Tile | null;
-  multiplier: 'NONE' | 'DL' | 'TL' | 'DW' | 'TW';
+  multiplier: "NONE" | "DL" | "TL" | "DW" | "TW";
   isPremiumUsed: boolean;
 }
 
@@ -26,7 +34,7 @@ export interface GameState {
   board: BoardCell[][];
   tileBag: Tile[];
   currentPlayerId: string | null;
-  gameStatus: 'waiting' | 'playing' | 'finished';
+  gameStatus: "waiting" | "playing" | "finished";
   turnStartTime: number;
   moves: GameMove[];
   created: number;
@@ -37,7 +45,7 @@ export interface GameMove {
   word: string;
   score: number;
   position: { row: number; col: number };
-  direction: 'horizontal' | 'vertical';
+  direction: "horizontal" | "vertical";
   timestamp: number;
 }
 
@@ -45,7 +53,7 @@ export interface PlayWordPayload {
   word: string;
   row: number;
   col: number;
-  direction: 'horizontal' | 'vertical';
+  direction: "horizontal" | "vertical";
 }
 
 export interface PlacedTile {
@@ -56,7 +64,7 @@ export interface PlacedTile {
 
 export interface Placement {
   tiles: PlacedTile[];
-  direction: 'horizontal' | 'vertical' | null;
+  direction: "horizontal" | "vertical" | null;
   startPos: { row: number; col: number } | null;
 }
 
